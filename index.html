@@ -1,0 +1,1440 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AR Defibrillator Training</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600;700&display=swap');
+        
+        body {
+            font-family: 'Prompt', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #020617; 
+            user-select: none;
+        }
+
+        .lab-background {
+            position: absolute;
+            inset: 0;
+            background: #030712;
+            overflow: hidden;
+            z-index: 1;
+            perspective: 1200px;
+        }
+        
+        .white-aurora {
+            position: absolute;
+            inset: -50%;
+            background: 
+                radial-gradient(ellipse at 50% 20%, rgba(255, 255, 255, 0.15) 0%, transparent 50%),
+                radial-gradient(ellipse at 80% 50%, rgba(255, 255, 255, 0.1) 0%, transparent 40%),
+                radial-gradient(ellipse at 20% 80%, rgba(255, 255, 255, 0.12) 0%, transparent 50%);
+            filter: blur(60px);
+            animation: aurora-move 15s infinite alternate ease-in-out;
+            z-index: 1;
+            pointer-events: none;
+        }
+
+        @keyframes aurora-move {
+            0% { transform: rotate(0deg) scale(1); }
+            50% { transform: rotate(5deg) scale(1.1) translate(2%, 5%); }
+            100% { transform: rotate(-5deg) scale(1.2) translate(-2%, -5%); }
+        }
+
+        .bg-watermark {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 50vmin; 
+            height: 50vmin;
+            max-width: 500px;
+            max-height: 500px;
+            object-fit: contain;
+            opacity: 0.25; 
+            z-index: 1; 
+            transform-style: preserve-3d;
+            animation: swing-watermark 12s ease-in-out infinite;
+            filter: drop-shadow(0 0 25px rgba(255, 255, 255, 0.8));
+            pointer-events: none;
+        }
+
+        @keyframes swing-watermark {
+            0% { transform: translate(-50%, -50%) rotateY(-35deg); }
+            50% { transform: translate(-50%, -50%) rotateY(35deg); }
+            100% { transform: translate(-50%, -50%) rotateY(-35deg); }
+        }
+        
+        .lab-grid {
+            position: absolute;
+            inset: 0;
+            background-image: 
+                linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+            background-size: 40px 40px;
+            background-position: center;
+            z-index: 2;
+        }
+
+        .glass {
+            background: rgba(15, 23, 42, 0.65);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
+        }
+
+        .glass-dark {
+            background: rgba(2, 6, 23, 0.85);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        #webcam {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            z-index: 3;
+            opacity: 0.25; 
+            transform: scaleX(-1); 
+        }
+
+        #game-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 10;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 20;
+            pointer-events: none; 
+        }
+
+        .text-shadow-strong {
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.9);
+        }
+        
+        .interactive-btn {
+            pointer-events: auto;
+            transition: all 0.2s ease;
+        }
+        .interactive-btn:hover {
+            transform: scale(1.05);
+            background: rgba(255, 255, 255, 0.2);
+            border-color: rgba(56, 189, 248, 0.8);
+        }
+        .interactive-btn:active {
+            transform: scale(0.95);
+        }
+
+        .screen {
+            display: none;
+            position: absolute;
+            inset: 0;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 30;
+        }
+        .screen.active {
+            display: flex;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="lab-background">
+        <div class="white-aurora"></div>
+        <img src="logo.png" class="bg-watermark" alt="College Logo" onerror="this.onerror=null; this.src='https://i.postimg.cc/SN7dQCGm/logo.png';">
+        <div class="lab-grid"></div>
+    </div>
+    
+    <video id="webcam" autoplay playsinline></video>
+    <canvas id="game-canvas"></canvas>
+
+    <div id="ui-layer">
+        <div id="screen-start" class="screen active glass-dark pointer-events-auto">
+            <h1 class="text-5xl md:text-7xl font-bold text-white mb-6 text-shadow-strong text-center text-blue-400">
+                AR Defibrillator<br><span class="text-3xl text-white">Simulator</span>
+            </h1>
+            <p class="text-xl text-gray-200 mb-8 text-center max-w-2xl px-4">
+                ฝึกฝนการใช้เครื่องกระตุกหัวใจผ่านระบบ AR (Augmented Reality) ด้วยการใช้มือของคุณ หรือใช้เมาส์คลิกลากหากกล้องไม่พร้อมใช้งาน
+            </p>
+            <button id="btn-enter" class="interactive-btn glass text-white text-2xl font-bold py-4 px-12 rounded-full border-2 border-blue-400 shadow-[0_0_20px_rgba(59,130,246,0.4)]">
+                เข้าสู่เกม (Start)
+            </button>
+            <p id="camera-status" class="mt-4 text-yellow-300">กำลังเตรียมกล้อง...</p>
+            
+            <div class="absolute bottom-6 w-full text-center flex flex-col items-center justify-center space-y-1">
+                <p class="text-gray-400 text-sm font-light tracking-wide text-shadow-strong">
+                    พัฒนาโดย ผู้ช่วยศาสตราจารย์ยุทธนา นุ่นละออง วพบ.ชัยนาท @2026
+                </p>
+                <p class="text-gray-400/80 text-xs font-light tracking-wide text-shadow-strong">
+                    AR LAB สาขาการพยาบาลอนามัยชุมชน วพบ.ชัยนาท
+                </p>
+            </div>
+        </div>
+
+        <div id="screen-instructions" class="screen pointer-events-none">
+            <div class="glass p-8 rounded-3xl max-w-3xl text-center pointer-events-none relative">
+                <h2 class="text-4xl font-bold text-white mb-4 text-shadow-strong">วิธีการเล่น (AR Control)</h2>
+                <ul class="text-left text-lg text-white mb-8 space-y-2 text-shadow-strong">
+                    <li>🖐️ <b>ระบบตรวจจับ:</b> ใช้กล้องตรวจจับมือ จุดเล็งจะอยู่ที่ปลายนิ้วชี้</li>
+                    <li>🤏 <b>การจับ/กด:</b> ใช้การ "จีบนิ้ว" (นิ้วโป้งแตะนิ้วชี้)</li>
+                    <li>✋ <b>การปล่อย:</b> กางนิ้วออก</li>
+                    <li>🖱️ <b>ระบบสำรอง:</b> สามารถใช้เมาส์หรือนิ้วสัมผัสหน้าจอเพื่อลากและกดได้ตลอดเวลา</li>
+                    <li>⏱️ <b>กติกา:</b> ทำตามขั้นตอนทั้งหมดให้ถูกต้องภายในเวลา 3 นาที</li>
+                </ul>
+                <p class="text-yellow-300 font-bold animate-pulse mt-4">จีบนิ้วที่ปุ่ม "เริ่มเกม!" สีเขียว เพื่อเริ่ม</p>
+            </div>
+            
+            <div class="absolute bottom-6 w-full text-center flex flex-col items-center justify-center space-y-1 pointer-events-none">
+                <p class="text-gray-400 text-sm font-light tracking-wide text-shadow-strong">
+                    พัฒนาโดย ผู้ช่วยศาสตราจารย์ยุทธนา นุ่นละออง วพบ.ชัยนาท @2026
+                </p>
+                <p class="text-gray-400/80 text-xs font-light tracking-wide text-shadow-strong">
+                    AR LAB สาขาการพยาบาลอนามัยชุมชน วพบ.ชัยนาท
+                </p>
+            </div>
+        </div>
+
+        <div id="screen-game" class="screen justify-start pt-6 px-6 pointer-events-none">
+            <div class="w-full flex justify-between items-start gap-6">
+                <div class="glass p-5 rounded-xl w-8/12 max-w-5xl border-l-4 border-blue-500 pointer-events-none transition-all duration-300">
+                    <h3 class="text-xl font-bold text-blue-300 mb-1 text-shadow-strong">ภารกิจปัจจุบัน:</h3>
+                    <p id="hud-instruction" class="text-xl text-white font-bold text-shadow-strong tracking-wide">
+                        1. ทาเจลที่แผ่น Sternum (ลากหลอดเจลไปที่แผ่นขวา)
+                    </p>
+                    <p id="hud-warning" class="text-red-400 font-bold mt-2 text-shadow-strong hidden animate-pulse">
+                        ⚠️ ฉันถอย คุณถอย ทุกคนถอย!
+                    </p>
+                </div>
+                
+                <div class="glass p-4 rounded-xl w-2/12 max-w-xs flex flex-col items-center justify-center pointer-events-none">
+                    <div class="text-2xl font-bold text-white text-shadow-strong">
+                        เวลา: <span id="hud-time" class="text-yellow-400">03:00</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div id="hand-alert" class="absolute bottom-20 bg-red-600/80 text-white px-6 py-2 rounded-full font-bold shadow-lg transition-opacity duration-300 opacity-0 pointer-events-none">
+                กำลังหามือของคุณ...
+            </div>
+
+            <div class="absolute bottom-4 left-0 w-full text-center flex flex-col items-center justify-center space-y-1 pointer-events-none">
+                <p class="text-gray-400 text-sm font-light tracking-wide text-shadow-strong">
+                    พัฒนาโดย ผู้ช่วยศาสตราจารย์ยุทธนา นุ่นละออง วพบ.ชัยนาท @2026
+                </p>
+                <p class="text-gray-400/80 text-xs font-light tracking-wide text-shadow-strong">
+                    AR LAB สาขาการพยาบาลอนามัยชุมชน วพบ.ชัยนาท
+                </p>
+            </div>
+        </div>
+
+        <div id="screen-end" class="screen glass-dark pointer-events-auto">
+            <div class="glass p-12 rounded-3xl text-center">
+                <h1 class="text-6xl font-bold text-green-400 mb-4 text-shadow-strong">เยี่ยมยอด!</h1>
+                <p class="text-2xl text-white mb-8 text-shadow-strong">คุณทำการกระตุกหัวใจได้สำเร็จและเสร็จสิ้นขั้นตอนการซ้อม</p>
+                <button onclick="location.reload()" class="interactive-btn bg-blue-500 text-white text-xl font-bold py-3 px-8 rounded-full shadow-lg mb-4">
+                    เล่นอีกครั้ง
+                </button>
+                
+                <div class="mt-6 border-t border-white/20 pt-6 flex flex-col items-center justify-center space-y-1">
+                    <p class="text-gray-300 text-sm font-light text-shadow-strong">
+                        พัฒนาโดย ผู้ช่วยศาสตราจารย์ยุทธนา นุ่นละออง วพบ.ชัยนาท @2026
+                    </p>
+                    <p class="text-gray-300/80 text-xs font-light text-shadow-strong">
+                        AR LAB สาขาการพยาบาลอนามัยชุมชน วพบ.ชัยนาท
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script>
+    /** --- 1. GAME SETUP & VARIABLES --- **/
+    const canvas = document.getElementById('game-canvas');
+    const ctx = canvas.getContext('2d');
+    const video = document.getElementById('webcam');
+    
+    const screens = {
+        start: document.getElementById('screen-start'),
+        instructions: document.getElementById('screen-instructions'),
+        game: document.getElementById('screen-game'),
+        end: document.getElementById('screen-end')
+    };
+
+    let gameState = 'START'; 
+    let timeRemaining = 180; 
+    let timerInterval;
+    let currentStepIndex = 0;
+    let ecgStartTime = 0; 
+    let gameStartTime = 0; 
+    
+    let handsDetected = false;
+    let handTimeout;
+    let cursor = { x: 0, y: 0, active: false, isPinching: false, state: 'NORMAL' }; 
+    let grabbedItem = null;
+    let lastPinchState = false;
+
+    const images = {
+        defib: new Image(),
+        patient: new Image()
+    };
+    let processedImages = { defib: null };
+
+    function processImageFloodFill(img, key) {
+        const tCanvas = document.createElement('canvas');
+        tCanvas.width = img.width || img.naturalWidth;
+        tCanvas.height = img.height || img.naturalHeight;
+        if(tCanvas.width === 0) return;
+
+        const tCtx = tCanvas.getContext('2d');
+        tCtx.drawImage(img, 0, 0);
+        
+        try {
+            const imgData = tCtx.getImageData(0, 0, tCanvas.width, tCanvas.height);
+            const data = imgData.data;
+            const width = tCanvas.width;
+            const height = tCanvas.height;
+            const visited = new Uint8Array(width * height);
+            const stack = [];
+
+            for (let x = 0; x < width; x++) {
+                stack.push(x); 
+                stack.push((height - 1) * width + x); 
+            }
+            for (let y = 0; y < height; y++) {
+                stack.push(y * width); 
+                stack.push(y * width + (width - 1)); 
+            }
+
+            const threshold = 230; 
+            while (stack.length > 0) {
+                const pixelIndex = stack.pop();
+                if (visited[pixelIndex]) continue;
+                visited[pixelIndex] = 1;
+                
+                const dataIndex = pixelIndex * 4;
+                const r = data[dataIndex];
+                const g = data[dataIndex + 1];
+                const b = data[dataIndex + 2];
+                const a = data[dataIndex + 3];
+                
+                if (a > 0 && r >= threshold && g >= threshold && b >= threshold) {
+                    data[dataIndex + 3] = 0; 
+                    
+                    const x = pixelIndex % width;
+                    const y = Math.floor(pixelIndex / width);
+                    
+                    if (x > 0) stack.push(pixelIndex - 1);
+                    if (x < width - 1) stack.push(pixelIndex + 1);
+                    if (y > 0) stack.push(pixelIndex - width);
+                    if (y < height - 1) stack.push(pixelIndex + width);
+                }
+            }
+            tCtx.putImageData(imgData, 0, 0);
+            processedImages[key] = tCanvas;
+        } catch(e) {
+            console.warn("Flood fill failed or bypassed (CORS/CSP safety): ", e);
+            processedImages[key] = img;
+        }
+    }
+
+    images.defib.crossOrigin = "anonymous";
+    images.defib.onload = () => { processImageFloodFill(images.defib, 'defib'); };
+    images.defib.onerror = () => {
+        images.defib.onerror = null;
+        images.defib.src = "https://i.postimg.cc/pyNJbFLK/defib.png";
+    };
+    images.defib.src = "defib.png";
+
+    images.patient.crossOrigin = "anonymous";
+    images.patient.onerror = () => {
+        images.patient.onerror = null;
+        images.patient.src = "https://i.postimg.cc/qvZzr8J0/ECG-12-lead-electrode-ECG1.png";
+    };
+    images.patient.src = "patient.png";
+
+    let layout = { w: 0, h: 0, defibArea: {}, patientArea: {} };
+
+    const steps = [
+        { id: 1, action: 'DRAG', item: 'gel', target: 'paddle_sternum', text: "1. ทาเจลที่แผ่น Sternum (ลากหลอดเจลไปที่แผ่นขวา)", returnToBase: true, applyGelTo: 'paddle_sternum' },
+        { id: 2, action: 'DRAG', item: 'gel', target: 'paddle_apex', text: "2. ทาเจลที่แผ่น Apex (ลากหลอดเจลไปที่แผ่นซ้าย)", returnToBase: true, applyGelTo: 'paddle_apex' },
+        { id: 3, action: 'ROTATE', item: 'btn_energy', targetJoule: 200, text: "3. หมุน Selector Switch เพื่อเลือกพลังงานไปที่ 200 Joule" },
+        { id: 4, action: 'CLICK', item: 'btn_charge', text: "4. กดปุ่มหมายเลข 2" },
+        { id: 5, action: 'DRAG', item: 'paddle_sternum', target: 'target_sternum', text: "5. วาง Sternum บนตัวผู้ป่วย" },
+        { id: 6, action: 'DRAG', item: 'paddle_apex', target: 'target_apex', text: "6. วาง Apex บนตัวผู้ป่วย (ฉันถอย คุณถอย!)", showWarning: true },
+        { id: 7, action: 'CLICK', item: 'btn_shock', text: "7. กดปุ่มหมายเลข 3 เพื่อปล่อยกระแสไฟฟ้า" }
+    ];
+
+    let gameObjects = [];
+    let targetZones = [];
+    let virtualStartBtn = null;
+
+    /** --- 2. INITIALIZATION & RESIZE --- **/
+    function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        layout.w = canvas.width;
+        layout.h = canvas.height;
+        
+        virtualStartBtn = {
+            x: layout.w / 2,
+            y: layout.h * 0.75,
+            w: 200,
+            h: 80,
+            color: '#10B981', 
+            text: 'เริ่มเกม!'
+        };
+        initGameObjects();
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    function initGameObjects() {
+        const cw = layout.w;
+        const ch = layout.h;
+        
+        layout.defibArea = { x: cw * 0.02, y: ch * 0.18, w: cw * 0.525, h: ch * 0.69 }; 
+        layout.patientArea = { x: cw * 0.56, y: ch * 0.28, w: cw * 0.40, h: ch * 0.62 }; 
+
+        const toolSize = Math.min(80, cw * 0.07); 
+        const paddleSize = Math.min(95, cw * 0.08);
+        const btnY = ch * 0.85; 
+        const btnXStart = cw * 0.05;
+        const toolY = ch * 0.23; 
+        const toolXMid = cw * 0.50; 
+        const dialRadius = Math.min(75, cw * 0.07);
+        const btnRadius = Math.min(55, cw * 0.05);
+
+        gameObjects = [
+            { id: 'gel', type: 'DRAG', emoji: '💧', label: 'หลอดเจล', x: toolXMid - toolSize*1.5, y: toolY, w: toolSize, h: toolSize, base_x: toolXMid - toolSize*1.5, base_y: toolY },
+            { id: 'paddle_sternum', type: 'DRAG', emoji: '⚡', label: 'Sternum', x: toolXMid, y: toolY, w: paddleSize, h: paddleSize, base_x: toolXMid, base_y: toolY, color: 'rgba(51, 65, 85, 1)' },
+            { id: 'paddle_apex', type: 'DRAG', emoji: '⚡', label: 'Apex', x: toolXMid + paddleSize*1.6, y: toolY, w: paddleSize, h: paddleSize, base_x: toolXMid + paddleSize*1.6, base_y: toolY, color: 'rgba(51, 65, 85, 1)' },
+            { id: 'btn_energy', type: 'ROTATE', label: '1. Energy Select', x: btnXStart + dialRadius, y: btnY, r: dialRadius, angle: (135 * Math.PI) / 180, joule: 0, color: '#f8fafc' },
+            { id: 'btn_charge', type: 'CLICK_DIAL', label: '2. Charge', x: btnXStart + (dialRadius * 2) + btnRadius + 60, y: btnY, r: btnRadius, color: '#0ea5e9' },
+            { id: 'btn_shock', type: 'CLICK_DIAL', label: '3. SHOCK', x: btnXStart + (dialRadius * 2) + (btnRadius * 3) + 120, y: btnY, r: btnRadius, color: '#f97316' }
+        ];
+        updateTargetZones();
+    }
+
+    function updateTargetZones() {
+        const paddleSize = Math.min(95, layout.w * 0.08);
+        let actualPatient = { x: layout.patientArea.x, y: layout.patientArea.y, w: layout.patientArea.w, h: layout.patientArea.h };
+        let pImg = images.patient;
+        
+        if (pImg && pImg.complete && pImg.naturalWidth > 0) {
+            let iW = pImg.width || pImg.naturalWidth;
+            let iH = pImg.height || pImg.naturalHeight;
+            const ratio = Math.min(layout.patientArea.w / iW, layout.patientArea.h / iH);
+            actualPatient.w = iW * ratio;
+            actualPatient.h = iH * ratio;
+            actualPatient.x = layout.patientArea.x + (layout.patientArea.w - actualPatient.w) / 2;
+            actualPatient.y = layout.patientArea.y + (layout.patientArea.h - actualPatient.h) / 2;
+        }
+
+        targetZones = [
+            { id: 'target_sternum', x: actualPatient.x + actualPatient.w * 0.35 - paddleSize/2, y: actualPatient.y + actualPatient.h * 0.38 - paddleSize/2, w: paddleSize, h: paddleSize }, 
+            { id: 'target_apex', x: actualPatient.x + actualPatient.w * 0.65 - paddleSize/2, y: actualPatient.y + actualPatient.h * 0.55 - paddleSize/2, w: paddleSize, h: paddleSize },    
+            { id: 'paddles_area', x: layout.defibArea.x, y: layout.defibArea.y, w: layout.defibArea.w, h: layout.defibArea.h }, 
+            { id: 'patient_body', x: actualPatient.x, y: actualPatient.y, w: actualPatient.w, h: actualPatient.h }  
+        ];
+    }
+
+    /** --- 3. INPUT HANDLING (MediaPipe & Mouse/Touch) --- **/
+    function updateInput(x, y, isPinching) {
+        cursor.x = x;
+        cursor.y = y;
+        cursor.active = true;
+        
+        handsDetected = true;
+        clearTimeout(handTimeout);
+        document.getElementById('hand-alert').style.opacity = '0';
+        handTimeout = setTimeout(() => {
+            handsDetected = false;
+            if(gameState === 'PLAY' || gameState === 'INSTRUCT') {
+                document.getElementById('hand-alert').style.opacity = '1';
+            }
+        }, 1500); 
+
+        updateTargetZones();
+        handleGameLogic(isPinching);
+    }
+
+    let mpHands = null;
+    let camera = null;
+
+    try {
+        mpHands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+        mpHands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+        mpHands.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                const ix = (1 - landmarks[8].x) * layout.w; 
+                const iy = landmarks[8].y * layout.h;
+                const n_dx = landmarks[8].x - landmarks[4].x;
+                const n_dy = landmarks[8].y - landmarks[4].y;
+                const n_dist = Math.sqrt(n_dx*n_dx + n_dy*n_dy);
+                const isPinching = n_dist < 0.05;
+                updateInput(ix, iy, isPinching);
+            }
+        });
+
+        camera = new Camera(video, {
+            onFrame: async () => {
+                if(mpHands) await mpHands.send({image: video});
+            },
+            width: 1280,
+            height: 720
+        });
+    } catch (e) {
+        console.warn("AR Camera blocked by CSP or unavailable", e);
+    }
+
+    function handleMouseTouch(e, isDown) {
+        e.preventDefault(); 
+        let clientX, clientY;
+        if (e.touches && e.touches.length > 0) {
+            clientX = e.touches[0].clientX;
+            clientY = e.touches[0].clientY;
+        } else {
+            clientX = e.clientX;
+            clientY = e.clientY;
+        }
+        const pinching = isDown !== null ? isDown : cursor.isPinching;
+        updateInput(clientX, clientY, pinching);
+    }
+    
+    canvas.addEventListener('mousedown', (e) => handleMouseTouch(e, true));
+    canvas.addEventListener('mousemove', (e) => handleMouseTouch(e, null));
+    canvas.addEventListener('mouseup', (e) => handleMouseTouch(e, false));
+    canvas.addEventListener('touchstart', (e) => handleMouseTouch(e, true), {passive: false});
+    canvas.addEventListener('touchmove', (e) => handleMouseTouch(e, null), {passive: false});
+    canvas.addEventListener('touchend', (e) => handleMouseTouch(e, false));
+
+    /** --- 4. GAME LOGIC --- **/
+    function handleGameLogic(isPinching) {
+        cursor.isPinching = isPinching;
+        let hoveredItem = null;
+
+        if (gameState === 'INSTRUCT' && virtualStartBtn) {
+            if (isPointInRect(cursor.x, cursor.y, virtualStartBtn)) {
+                cursor.state = 'HOVER';
+                if (isPinching && !lastPinchState) {
+                    startGamePlay();
+                }
+            } else {
+                cursor.state = 'NORMAL';
+            }
+            lastPinchState = isPinching;
+            return;
+        }
+
+        if (gameState !== 'PLAY') return;
+
+        const currentStep = steps[currentStepIndex] || {};
+        cursor.state = 'NORMAL';
+
+        for (let i = gameObjects.length - 1; i >= 0; i--) { 
+            let obj = gameObjects[i];
+            if (obj.type === 'ROTATE' || obj.type === 'CLICK_DIAL') {
+                let dist = Math.sqrt(Math.pow(cursor.x - obj.x, 2) + Math.pow(cursor.y - obj.y, 2));
+                if (dist <= obj.r + 20) { 
+                    hoveredItem = obj;
+                    break;
+                }
+            } else {
+                if (isPointInRect(cursor.x, cursor.y, obj)) {
+                    hoveredItem = obj;
+                    break;
+                }
+            }
+        }
+
+        if (hoveredItem) {
+            cursor.state = 'HOVER';
+        }
+
+        if (isPinching && !lastPinchState) {
+            if (hoveredItem) {
+                if (hoveredItem.type === 'DRAG') {
+                    grabbedItem = hoveredItem;
+                    cursor.state = 'GRAB';
+                } else if (hoveredItem.type === 'ROTATE') {
+                    grabbedItem = hoveredItem;
+                    cursor.state = 'GRAB';
+                } else if (hoveredItem.type === 'CLICK_DIAL') {
+                    if (currentStep.action === 'CLICK' && currentStep.item === hoveredItem.id) {
+                        cursor.state = 'GRAB';
+                        hoveredItem.isPressed = true; 
+                        completeStep();
+                    } else {
+                        cursor.state = 'MISS'; 
+                    }
+                } else if (hoveredItem.type === 'CLICK') {
+                    if (currentStep.action === 'CLICK' && currentStep.item === hoveredItem.id) {
+                        cursor.state = 'GRAB';
+                        completeStep();
+                    } else {
+                        cursor.state = 'MISS'; 
+                    }
+                }
+            } else {
+                cursor.state = 'MISS'; 
+            }
+        }
+
+        if (isPinching && grabbedItem) {
+            cursor.state = 'GRAB';
+            if (grabbedItem.type === 'DRAG') {
+                grabbedItem.x = cursor.x - grabbedItem.w / 2;
+                grabbedItem.y = cursor.y - grabbedItem.h / 2;
+            } 
+            else if (grabbedItem.type === 'ROTATE') {
+                let angle = Math.atan2(cursor.y - grabbedItem.y, cursor.x - grabbedItem.x);
+                let deg = angle * 180 / Math.PI;
+                if (deg < 0) deg += 360; 
+
+                let relativeDeg = deg - 135;
+                if (relativeDeg < 0) relativeDeg += 360;
+
+                if (relativeDeg <= 270) {
+                    let ratio = relativeDeg / 270;
+                    grabbedItem.joule = Math.round((ratio * 360) / 10) * 10; 
+                    grabbedItem.angle = angle;
+                } else {
+                    if (relativeDeg < 315) {
+                        grabbedItem.joule = 360;
+                        grabbedItem.angle = (45 * Math.PI) / 180;
+                    } else {
+                        grabbedItem.joule = 0;
+                        grabbedItem.angle = (135 * Math.PI) / 180;
+                    }
+                }
+
+                if (currentStep.action === 'ROTATE' && currentStep.item === grabbedItem.id) {
+                    if (grabbedItem.joule >= currentStep.targetJoule) {
+                        completeStep();
+                        grabbedItem = null; 
+                    }
+                }
+            }
+        }
+
+        if (!isPinching && lastPinchState) {
+            gameObjects.forEach(obj => {
+                if (obj.type === 'CLICK_DIAL') {
+                    obj.isPressed = false;
+                }
+            });
+
+            if (grabbedItem) {
+                if (grabbedItem.type === 'DRAG' && currentStep.action === 'DRAG' && currentStep.item === grabbedItem.id) {
+                    let targetZone = targetZones.find(t => t.id === currentStep.target);
+                    let targetObj = gameObjects.find(t => t.id === currentStep.target); 
+
+                    if ((targetZone && isRectIntersecting(grabbedItem, targetZone)) || 
+                        (targetObj && isRectIntersecting(grabbedItem, targetObj))) {
+                        completeStep();
+                        
+                        if (currentStep.applyGelTo) {
+                            let p = gameObjects.find(o => o.id === currentStep.applyGelTo);
+                            if (p) p.hasGel = true;
+                        }
+
+                        if (currentStep.returnToBase) {
+                            resetItemPosition(grabbedItem); 
+                        } else {
+                            let t = targetZone || targetObj;
+                            grabbedItem.x = t.x + t.w/2 - grabbedItem.w/2;
+                            grabbedItem.y = t.y + t.h/2 - grabbedItem.h/2;
+                            grabbedItem.type = 'DONE';
+                        }
+                    } else {
+                        resetItemPosition(grabbedItem);
+                    }
+                }
+                grabbedItem = null;
+            }
+        }
+
+        lastPinchState = isPinching;
+    }
+
+    function isPointInRect(x, y, rect) {
+        return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+    }
+
+    function isRectIntersecting(r1, r2) {
+        return !(r2.x > r1.x + r1.w || r2.x + r2.w < r1.x || r2.y > r1.y + r1.h || r2.y + r2.h < r1.y);
+    }
+
+    function resetItemPosition(item) {
+        item.x = item.base_x;
+        item.y = item.base_y;
+    }
+
+    function completeStep() {
+        currentStepIndex++;
+        if (currentStepIndex >= steps.length) {
+            startECG();
+        } else {
+            updateHUD();
+        }
+    }
+
+    function startECG() {
+        gameState = 'ECG';
+        ecgStartTime = Date.now();
+        document.getElementById('hud-instruction').innerText = "ผลการกระตุกหัวใจ: คลื่นไฟฟ้าหัวใจกลับมาเป็นปกติ";
+        document.getElementById('hud-warning').classList.add('hidden');
+    }
+
+    function updateHUD() {
+        const step = steps[currentStepIndex];
+        if (step && step.text) {
+            document.getElementById('hud-instruction').innerText = step.text;
+            const warning = document.getElementById('hud-warning');
+            if (step.showWarning) {
+                warning.classList.remove('hidden');
+            } else {
+                warning.classList.add('hidden');
+            }
+        }
+    }
+
+    document.getElementById('btn-enter').addEventListener('click', () => {
+        if (camera) {
+            camera.start().then(() => {
+                document.getElementById('camera-status').innerText = "กล้องพร้อมใช้งาน";
+                setTimeout(() => {
+                    showScreen('instructions');
+                    resizeCanvas(); 
+                }, 500);
+            }).catch(err => {
+                document.getElementById('camera-status').innerText = "กล้องไม่พร้อม (ใช้เมาส์เล่นได้)";
+                setTimeout(() => {
+                    showScreen('instructions');
+                    resizeCanvas();
+                }, 1500);
+            });
+        } else {
+            document.getElementById('camera-status').innerText = "ระบบกล้องถูกปิดใช้งาน (ใช้เมาส์เล่นได้)";
+            setTimeout(() => {
+                showScreen('instructions');
+                resizeCanvas();
+            }, 1000);
+        }
+    });
+
+    function showScreen(screenName) {
+        Object.values(screens).forEach(s => {
+            if (s) s.classList.remove('active');
+        });
+        
+        if (screenName === 'start' && screens.start) {
+            screens.start.classList.add('active');
+        }
+        if (screenName === 'instructions' && screens.instructions) {
+            screens.instructions.classList.add('active');
+            gameState = 'INSTRUCT';
+        }
+        if (screenName === 'game' && screens.game) {
+            screens.game.classList.add('active');
+            gameState = 'PLAY';
+        }
+        if (screenName === 'end' && screens.end) {
+            screens.end.classList.add('active');
+        }
+    }
+
+    function startGamePlay() {
+        showScreen('game');
+        timeRemaining = 180;
+        currentStepIndex = 0;
+        gameStartTime = Date.now(); 
+        updateHUD();
+        
+        initGameObjects();
+        
+        timerInterval = setInterval(() => {
+            timeRemaining--;
+            let m = Math.floor(timeRemaining / 60).toString().padStart(2, '0');
+            let s = (timeRemaining % 60).toString().padStart(2, '0');
+            document.getElementById('hud-time').innerText = `${m}:${s}`;
+            
+            if (timeRemaining <= 0) {
+                endGame();
+            }
+        }, 1000);
+    }
+
+    function endGame() {
+        clearInterval(timerInterval);
+        gameState = 'END';
+        showScreen('end');
+    }
+
+    function drawPatientTorso(ctx, x, y, w, h) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)'; 
+        ctx.lineWidth = 2.5;
+        
+        ctx.beginPath();
+        ctx.ellipse(x + w * 0.5, y + h * 0.12, w * 0.15, h * 0.1, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.45, y + h * 0.18);
+        ctx.lineTo(x + w * 0.45, y + h * 0.22);
+        ctx.moveTo(x + w * 0.55, y + h * 0.18);
+        ctx.lineTo(x + w * 0.55, y + h * 0.22);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.45, y + h * 0.22);
+        ctx.bezierCurveTo(x + w * 0.25, y + h * 0.22, x + w * 0.15, y + h * 0.25, x + w * 0.15, y + h * 0.32); 
+        ctx.lineTo(x + w * 0.20, y + h * 0.85); 
+        
+        ctx.moveTo(x + w * 0.55, y + h * 0.22);
+        ctx.bezierCurveTo(x + w * 0.75, y + h * 0.22, x + w * 0.85, y + h * 0.25, x + w * 0.85, y + h * 0.32); 
+        ctx.lineTo(x + w * 0.80, y + h * 0.85); 
+        
+        ctx.moveTo(x + w * 0.20, y + h * 0.85);
+        ctx.bezierCurveTo(x + w * 0.35, y + h * 0.90, x + w * 0.65, y + h * 0.90, x + w * 0.80, y + h * 0.85);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.15)';
+        ctx.lineWidth = 1.5;
+        for (let i = 0; i < 4; i++) {
+            let ry = y + h * 0.42 + (i * h * 0.08);
+            ctx.beginPath();
+            ctx.ellipse(x + w * 0.35, ry, w * 0.12, h * 0.03, Math.PI / 12, 0, Math.PI);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.ellipse(x + w * 0.65, ry, w * 0.12, h * 0.03, -Math.PI / 180, 0, Math.PI);
+            ctx.stroke();
+        }
+
+        ctx.save();
+        let hx = x + w * 0.55;
+        let hy = y + h * 0.45;
+        let hw = w * 0.08;
+        ctx.translate(hx, hy);
+        ctx.beginPath();
+        ctx.moveTo(0, -hw/4);
+        ctx.bezierCurveTo(-hw/2, -hw, -hw, -hw/3, 0, hw);
+        ctx.bezierCurveTo(hw, -hw/3, hw/2, -hw, 0, -hw/4);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.25)'; 
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.7)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.restore();
+    }
+
+    function drawGlassRect(x, y, w, h, color, text, emoji) {
+        ctx.save();
+        ctx.fillStyle = color || 'rgba(255, 255, 255, 0.2)';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetX = 2;
+        ctx.shadowOffsetY = 4;
+        
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 15);
+        ctx.fill();
+        
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        
+        const isSmall = h < 60;
+        if (emoji) {
+            ctx.font = isSmall ? '24px Arial' : '36px Arial';
+            ctx.fillText(emoji, x + w/2, y + h/2 - 15);
+            ctx.font = '14px Prompt';
+            ctx.fillText(text, x + w/2, y + h/2 + 20);
+        } else {
+            ctx.font = isSmall ? '14px Prompt' : '18px Prompt';
+            ctx.shadowColor = 'rgba(0,0,0,0.8)';
+            ctx.shadowBlur = 4;
+            ctx.fillText(text, x + w/2, y + h/2);
+        }
+        ctx.restore();
+    }
+
+    function drawCursor() {
+        if (!cursor.active) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cursor.x, cursor.y, 20, 0, Math.PI * 2);
+
+        if (cursor.state === 'NORMAL') {
+            ctx.fillStyle = 'rgba(59, 130, 246, 0.5)'; 
+            ctx.strokeStyle = 'rgba(59, 130, 246, 1)';
+            ctx.lineWidth = 2;
+        } else if (cursor.state === 'HOVER') {
+            ctx.fillStyle = 'rgba(234, 179, 8, 0.3)'; 
+            ctx.strokeStyle = 'rgba(234, 179, 8, 1)';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([5, 5]); 
+        } else if (cursor.state === 'GRAB') {
+            ctx.fillStyle = 'rgba(16, 185, 129, 0.5)'; 
+            ctx.strokeStyle = 'rgba(16, 185, 129, 1)';
+            ctx.lineWidth = 4;
+            ctx.font = '20px Arial';
+            ctx.fillStyle = 'white';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('✔️', cursor.x, cursor.y);
+        } else if (cursor.state === 'MISS') {
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.5)'; 
+            ctx.strokeStyle = 'rgba(239, 68, 68, 1)';
+            ctx.lineWidth = 3;
+        }
+
+        if (cursor.state !== 'GRAB') {
+            ctx.fill();
+        }
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function drawImageContain(ctx, img, x, y, w, h) {
+        const ratio = Math.min(w / img.width, h / img.height);
+        const newW = img.width * ratio;
+        const newH = img.height * ratio;
+        const newX = x + (w - newW) / 2;
+        const newY = y + (h - newH) / 2;
+        ctx.drawImage(img, newX, newY, newW, newH);
+    }
+
+    // MAIN RENDER LOOP
+    function drawLoop() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (gameState === 'PLAY') {
+            updateTargetZones();
+        }
+
+        if (gameState === 'INSTRUCT' && virtualStartBtn) {
+            drawGlassRect(virtualStartBtn.x - virtualStartBtn.w/2, virtualStartBtn.y, virtualStartBtn.w, virtualStartBtn.h, 
+                         cursor.state==='HOVER' ? 'rgba(16,185,129,0.8)' : 'rgba(16,185,129,0.5)', virtualStartBtn.text);
+            drawCursor();
+        } 
+        else if (gameState === 'PLAY' || gameState === 'ECG') {
+            
+            if (processedImages.defib) {
+                drawImageContain(ctx, processedImages.defib, layout.defibArea.x, layout.defibArea.y, layout.defibArea.w, layout.defibArea.h);
+            } else if (images.defib.complete && images.defib.naturalWidth > 0) {
+                drawImageContain(ctx, images.defib, layout.defibArea.x, layout.defibArea.y, layout.defibArea.w, layout.defibArea.h);
+            }
+
+            if (images.patient.complete && images.patient.naturalWidth > 0) {
+                ctx.save();
+                ctx.globalCompositeOperation = 'source-over'; 
+                drawImageContain(ctx, images.patient, layout.patientArea.x, layout.patientArea.y, layout.patientArea.w, layout.patientArea.h);
+                ctx.restore();
+            } else {
+                drawPatientTorso(ctx, layout.patientArea.x, layout.patientArea.y, layout.patientArea.w, layout.patientArea.h);
+            }
+
+            ctx.save();
+            ctx.setLineDash([6, 6]);
+            ctx.lineWidth = 2.5;
+            
+            let tSternum = targetZones.find(t => t.id === 'target_sternum');
+            let tApex = targetZones.find(t => t.id === 'target_apex');
+            
+            if (tSternum) {
+                ctx.beginPath();
+                ctx.arc(tSternum.x + tSternum.w/2, tSternum.y + tSternum.h/2, tSternum.w/2, 0, Math.PI*2);
+                ctx.strokeStyle = 'rgba(234, 179, 8, 0.8)';
+                ctx.stroke();
+                ctx.fillStyle = 'rgba(234, 179, 8, 0.12)';
+                ctx.fill();
+                
+                ctx.fillStyle = '#eab308';
+                ctx.font = 'bold 12px Prompt';
+                ctx.textAlign = 'center';
+                ctx.fillText('STERNUM ZONE', tSternum.x + tSternum.w/2, tSternum.y - 12);
+            }
+            
+            if (tApex) {
+                ctx.beginPath();
+                ctx.arc(tApex.x + tApex.w/2, tApex.y + tApex.h/2, tApex.w/2, 0, Math.PI*2);
+                ctx.strokeStyle = 'rgba(234, 179, 8, 0.8)';
+                ctx.stroke();
+                ctx.fillStyle = 'rgba(234, 179, 8, 0.12)';
+                ctx.fill();
+                
+                ctx.fillStyle = '#eab308';
+                ctx.font = 'bold 12px Prompt';
+                ctx.textAlign = 'center';
+                ctx.fillText('APEX ZONE', tApex.x + tApex.w/2, tApex.y - 12);
+            }
+            ctx.restore();
+
+            const currentStep = steps[currentStepIndex] || {};
+            let actualDefib = { x: layout.defibArea.x, y: layout.defibArea.y, w: layout.defibArea.w, h: layout.defibArea.h };
+            let dImg = processedImages.defib || (images.defib.complete && images.defib.naturalWidth > 0 ? images.defib : null);
+            
+            if (dImg) {
+                let iW = dImg.width || dImg.naturalWidth;
+                let iH = dImg.height || dImg.naturalHeight;
+                if (iW > 0 && iH > 0) {
+                    const ratio = Math.min(layout.defibArea.w / iW, layout.defibArea.h / iH);
+                    actualDefib.w = iW * ratio;
+                    actualDefib.h = iH * ratio;
+                    actualDefib.x = layout.defibArea.x + (layout.defibArea.w - actualDefib.w) / 2;
+                    actualDefib.y = layout.defibArea.y + (layout.defibArea.h - actualDefib.h) / 2;
+                }
+
+                if (gameStartTime > 0) {
+                    ctx.save();
+                    
+                    // ปรับพิกัดกรอบหน้าจอใหม่ให้ตรงกับพื้นที่สีดำของเครื่องเป๊ะๆ
+                    // ขยับแกน X มาทางขวา (0.355), ลดความกว้างลง (0.29)
+                    // ขยับแกน Y ลงนิดหน่อย (0.465), ลดความสูงลง (0.245)
+                    const screenX = actualDefib.x + actualDefib.w * 0.355;
+                    const screenY = actualDefib.y + actualDefib.h * 0.465;
+                    const screenW = actualDefib.w * 0.29;
+                    const screenH = actualDefib.h * 0.245;
+
+                    ctx.beginPath();
+                    ctx.rect(screenX, screenY, screenW, screenH);
+                    ctx.clip();
+
+                    ctx.fillStyle = 'rgba(0, 15, 0, 0.3)';
+                    ctx.fillRect(screenX, screenY, screenW, screenH);
+
+                    let elapsed = Date.now() - gameStartTime;
+                    let sweepTime = 3000; 
+                    let sweepElapsed = elapsed % sweepTime;
+
+                    ctx.strokeStyle = '#22c55e'; 
+                    ctx.lineWidth = 2;
+                    ctx.lineJoin = 'round';
+                    ctx.beginPath();
+                    
+                    const getWaveY = (timeSec) => {
+                        if (gameState === 'ECG') {
+                            let cycle = (timeSec % 0.8) / 0.8; 
+                            let s = screenH * 0.3;
+                            let t = cycle;
+                            if (t > 0.1 && t < 0.2) return -Math.sin((t-0.1)*10 * Math.PI) * (s*0.15); 
+                            if (t > 0.3 && t < 0.35) return Math.sin((t-0.3)*20 * Math.PI) * (s*0.1); 
+                            if (t >= 0.35 && t < 0.4) return -Math.sin((t-0.35)*20 * Math.PI) * s; 
+                            if (t >= 0.4 && t < 0.45) return Math.sin((t-0.4)*20 * Math.PI) * (s*0.25); 
+                            if (t > 0.55 && t < 0.75) return -Math.sin((t-0.55)*5 * Math.PI) * (s*0.3); 
+                            return 0; 
+                        } else {
+                            return Math.sin(timeSec * 3) * (screenH * 0.015) + (Math.random() - 0.5) * 1.5;
+                        }
+                    };
+
+                    for (let i = 0; i <= sweepElapsed; i += 4) {
+                        let px = screenX + (i / sweepTime) * screenW;
+                        let tSec = (elapsed - sweepElapsed + i) / 1000;
+                        let py = screenY + screenH/2 + getWaveY(tSec);
+                        if (i === 0) ctx.moveTo(px, py);
+                        else ctx.lineTo(px, py);
+                    }
+                    ctx.stroke();
+
+                    let currentPx = screenX + (sweepElapsed / sweepTime) * screenW;
+                    let currentPy = screenY + screenH/2 + getWaveY(elapsed / 1000);
+                    ctx.fillStyle = '#22c55e';
+                    ctx.shadowColor = '#22c55e';
+                    ctx.shadowBlur = 6;
+                    ctx.beginPath();
+                    ctx.arc(currentPx, currentPy, 2.5, 0, Math.PI*2);
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+
+                    let fontSize = Math.max(9, screenW * 0.07);
+                    ctx.font = `bold ${fontSize}px monospace`;
+                    ctx.textAlign = 'right';
+                    
+                    if (gameState === 'ECG') {
+                        ctx.fillStyle = '#22c55e';
+                        ctx.fillText('NSR', screenX + screenW - 8, screenY + fontSize + 6);
+                        ctx.fillText('HR: 75', screenX + screenW - 8, screenY + fontSize * 2.2 + 6);
+                    } else {
+                        ctx.fillStyle = '#22c55e';
+                        ctx.fillText('ASYSTOLE', screenX + screenW - 8, screenY + fontSize + 6);
+                        ctx.fillStyle = '#ef4444'; 
+                        ctx.fillText('HR: --', screenX + screenW - 8, screenY + fontSize * 2.2 + 6);
+                    }
+                    ctx.restore();
+                }
+            }
+
+            gameObjects.forEach(obj => {
+                if (obj.id === 'paddle_sternum' || obj.id === 'paddle_apex') {
+                    ctx.save();
+                    
+                    const isSternum = obj.id === 'paddle_sternum';
+                    const startX = actualDefib.x + actualDefib.w * (isSternum ? 0.18 : 0.85);
+                    const startY = actualDefib.y + actualDefib.h * (isSternum ? 0.42 : 0.45); 
+                    
+                    const endX = obj.x + obj.w / 2;
+                    const endY = obj.y + obj.h / 2;
+
+                    ctx.fillStyle = '#111111';
+                    ctx.beginPath();
+                    ctx.arc(startX, startY, 6, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    const dropDistance = 60 + Math.abs(endX - startX) * 0.15;
+                    const cp1X = startX + (isSternum ? -25 : 25); 
+                    const cp1Y = startY + dropDistance; 
+                    const cp2X = endX;
+                    const cp2Y = endY + dropDistance;
+
+                    const drawCoil = (color, width, radius, coils) => {
+                        ctx.beginPath();
+                        const stepsCount = 150; 
+                        for (let i = 0; i <= stepsCount; i++) {
+                            let t = i / stepsCount;
+                            let u = 1 - t;
+                            
+                            let bx = (u*u*u)*startX + 3*(u*u)*t*cp1X + 3*u*(t*t)*cp2X + (t*t*t)*endX;
+                            let by = (u*u*u)*startY + 3*(u*u)*t*cp1Y + 3*u*(t*t)*cp2Y + (t*t*t)*endY;
+                            
+                            let angle = t * Math.PI * 2 * coils;
+                            let cx = bx + Math.cos(angle) * radius;
+                            let cy = by + Math.sin(angle) * (radius * 0.6); 
+
+                            if (i === 0) ctx.moveTo(cx, cy);
+                            else ctx.lineTo(cx, cy);
+                        }
+                        ctx.strokeStyle = color;
+                        ctx.lineWidth = width;
+                        ctx.lineCap = 'round';
+                        ctx.lineJoin = 'round';
+                        ctx.stroke();
+                    };
+
+                    const distancePixels = Math.sqrt(Math.pow(endX - startX, 2) + Math.pow(endY - startY, 2));
+                    const coilCount = Math.floor(distancePixels / 10); 
+                    const coilRadius = 8; 
+
+                    drawCoil('rgba(0, 0, 0, 0.8)', 6, coilRadius, coilCount);
+                    const cableColor = '#1a1a1a'; 
+                    drawCoil(cableColor, 3, coilRadius, coilCount);
+
+                    ctx.restore();
+                }
+            });
+
+            gameObjects.forEach(obj => {
+                let overrideColor = obj.color;
+                
+                const isCurrentTarget = currentStep && ((currentStep.action === 'CLICK' || currentStep.action === 'ROTATE') && currentStep.item === obj.id);
+                if (isCurrentTarget) { 
+                    overrideColor = Math.floor(Date.now() / 300) % 2 === 0 ? 'rgba(234, 179, 8, 0.9)' : obj.color;
+                }
+                
+                if (obj.type === 'ROTATE') {
+                    ctx.save();
+                    
+                    ctx.beginPath();
+                    ctx.arc(obj.x, obj.y, obj.r, 0, Math.PI * 2);
+                    ctx.fillStyle = '#0f172a';
+                    ctx.strokeStyle = '#64748b';
+                    ctx.lineWidth = 4;
+                    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+                    ctx.shadowBlur = 12;
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.shadowBlur = 0;
+
+                    ctx.strokeStyle = '#64748b';
+                    ctx.lineWidth = 2.5;
+                    for (let a = 0; a <= 10; a++) {
+                        let tickDeg = 135 + (a / 10) * 270;
+                        ctx.beginPath();
+                        ctx.moveTo(obj.x + Math.cos(tickDeg * Math.PI / 180) * (obj.r - 12), obj.y + Math.sin(tickDeg * Math.PI / 180) * (obj.r - 12));
+                        ctx.lineTo(obj.x + Math.cos(tickDeg * Math.PI / 180) * obj.r, obj.y + Math.sin(tickDeg * Math.PI / 180) * obj.r);
+                        ctx.stroke();
+                    }
+
+                    let currentAngleDeg = (obj.angle * 180 / Math.PI);
+                    if (currentAngleDeg < 0) currentAngleDeg += 360;
+                    let targetJouleDeg = 135 + (obj.joule / 360) * 270;
+
+                    ctx.beginPath();
+                    ctx.arc(obj.x, obj.y, obj.r + 5, (135 * Math.PI)/180, (targetJouleDeg * Math.PI)/180);
+                    ctx.strokeStyle = '#22c55e'; 
+                    ctx.lineWidth = 5;
+                    ctx.lineCap = 'round';
+                    ctx.stroke();
+
+                    let whiteGrad = ctx.createRadialGradient(obj.x, obj.y, 0, obj.x, obj.y, obj.r - 12);
+                    whiteGrad.addColorStop(0, '#ffffff');
+                    whiteGrad.addColorStop(0.7, '#f1f5f9');
+                    whiteGrad.addColorStop(1, '#cbd5e1');
+                    
+                    ctx.beginPath();
+                    ctx.arc(obj.x, obj.y, obj.r - 12, 0, Math.PI * 2);
+                    ctx.fillStyle = whiteGrad;
+                    ctx.fill();
+
+                    ctx.beginPath();
+                    ctx.lineWidth = 7;
+                    ctx.lineCap = 'round';
+                    ctx.strokeStyle = '#0f172a'; 
+                    ctx.moveTo(obj.x, obj.y);
+                    ctx.lineTo(obj.x + Math.cos(obj.angle) * (obj.r - 16), obj.y + Math.sin(obj.angle) * (obj.r - 16));
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#020617';
+                    ctx.beginPath();
+                    ctx.roundRect(obj.x - 65, obj.y - obj.r - 45, 130, 32, 6);
+                    ctx.fill();
+                    ctx.strokeStyle = '#334155';
+                    ctx.lineWidth = 2.5;
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#22c55e'; 
+                    ctx.shadowColor = '#22c55e';
+                    ctx.shadowBlur = 8;
+                    ctx.font = 'bold 20px monospace';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(`${obj.joule} J`, obj.x, obj.y - obj.r - 29);
+                    ctx.shadowBlur = 0;
+
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold 13px Prompt';
+                    ctx.fillText(obj.label, obj.x, obj.y + obj.r + 25);
+                    ctx.restore();
+                } 
+                else if (obj.type === 'CLICK_DIAL') {
+                    ctx.save();
+                    
+                    const pushOffset = obj.isPressed ? 3 : 8;
+                    const shadowSize = obj.isPressed ? 4 : 14;
+                    
+                    ctx.beginPath();
+                    ctx.arc(obj.x, obj.y, obj.r, 0, Math.PI * 2);
+                    let bezelGrad = ctx.createLinearGradient(obj.x - obj.r, obj.y - obj.r, obj.x + obj.r, obj.y + obj.r);
+                    bezelGrad.addColorStop(0, '#e2e8f0');
+                    bezelGrad.addColorStop(0.5, '#475569');
+                    bezelGrad.addColorStop(1, '#0f172a');
+                    ctx.fillStyle = bezelGrad;
+                    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+                    ctx.shadowBlur = shadowSize;
+                    ctx.shadowOffsetY = 5;
+                    ctx.fill();
+                    ctx.shadowBlur = 0; 
+
+                    ctx.beginPath();
+                    ctx.arc(obj.x, obj.y, obj.r - 8, 0, Math.PI * 2);
+                    ctx.fillStyle = '#020617';
+                    ctx.fill();
+
+                    ctx.beginPath();
+                    ctx.arc(obj.x - (pushOffset / 2), obj.y - (pushOffset / 2), obj.r - 12, 0, Math.PI * 2);
+                    
+                    let isFlashing = false;
+                    let glowIntensity = 0.4; 
+                    
+                    if (isCurrentTarget) { 
+                        isFlashing = true;
+                        glowIntensity = 0.4 + 0.6 * Math.abs(Math.sin(Date.now() / 200));
+                    } else if (obj.id === 'btn_charge' && currentStepIndex > 3) {
+                        glowIntensity = 0.95;
+                    }
+
+                    let capGrad = ctx.createRadialGradient(obj.x - 5, obj.y - 5, 0, obj.x, obj.y, obj.r - 12);
+                    if (obj.id === 'btn_charge') {
+                        capGrad.addColorStop(0, `rgba(224, 242, 254, ${glowIntensity})`); 
+                        capGrad.addColorStop(0.8, `rgba(14, 165, 233, ${glowIntensity})`); 
+                        capGrad.addColorStop(1, 'rgba(3, 105, 161, 0.9)'); 
+                    } else {
+                        capGrad.addColorStop(0, `rgba(255, 237, 213, ${glowIntensity})`); 
+                        capGrad.addColorStop(0.8, `rgba(249, 115, 22, ${glowIntensity})`); 
+                        capGrad.addColorStop(1, 'rgba(124, 45, 18, 0.9)'); 
+                    }
+                    ctx.fillStyle = capGrad;
+                    
+                    if (isFlashing) {
+                        ctx.shadowColor = obj.id === 'btn_charge' ? '#0ea5e9' : '#f97316'; 
+                        ctx.shadowBlur = 18 * glowIntensity;
+                    }
+                    ctx.fill();
+                    ctx.restore();
+
+                    ctx.save();
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold 22px Prompt';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.shadowColor = 'rgba(0,0,0,0.8)';
+                    ctx.shadowBlur = 5;
+                    
+                    const labelText = obj.id === 'btn_charge' ? '2' : (obj.id === 'btn_shock' ? '3' : 'SHOCK');
+                    ctx.fillText(labelText, obj.x - (pushOffset / 2), obj.y - (pushOffset / 2));
+                    
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.font = 'bold 13px Prompt';
+                    ctx.fillText(obj.label, obj.x, obj.y + obj.r + 25);
+                    ctx.restore();
+                }
+                else if(obj.type === 'CLICK' || obj.type === 'DRAG' || obj.type === 'DONE') {
+                    drawGlassRect(obj.x, obj.y, obj.w, obj.h, overrideColor, obj.label, obj.emoji);
+                    
+                    if (obj.hasGel) {
+                        ctx.save();
+                        ctx.fillStyle = 'rgba(125, 211, 252, 0.5)'; 
+                        ctx.beginPath();
+                        ctx.roundRect(obj.x, obj.y, obj.w, obj.h, 15); 
+                        ctx.fill();
+                        
+                        ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+                        ctx.beginPath();
+                        ctx.roundRect(obj.x + 5, obj.y + 5, obj.w - 10, obj.h * 0.35, 10);
+                        ctx.fill();
+
+                        ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+                        ctx.beginPath();
+                        ctx.roundRect(obj.x + 5, obj.y + obj.h - 15, obj.w * 0.4, 8, 4);
+                        ctx.fill();
+                        ctx.restore();
+                    }
+                }
+            });
+
+            drawCursor();
+            
+            if (gameState === 'ECG') {
+                drawECGMonitor();
+            }
+        }
+
+        requestAnimationFrame(drawLoop);
+    }
+
+    function drawECGMonitor() {
+        let elapsed = Date.now() - ecgStartTime;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        let mw = Math.min(800, layout.w * 0.9);
+        let mh = Math.min(300, layout.h * 0.4);
+        let mx = layout.w / 2 - mw / 2;
+        let my = layout.h / 2 - mh / 2;
+
+        ctx.fillStyle = '#021005';
+        ctx.strokeStyle = '#333';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.roundRect(mx, my, mw, mh, 15);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(15, 75, 15, 0.5)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for(let i=0; i<mw; i+=20) { ctx.moveTo(mx+i, my); ctx.lineTo(mx+i, my+mh); }
+        for(let i=0; i<mh; i+=20) { ctx.moveTo(mx, my+i); ctx.lineTo(mx+mw, my+i); }
+        ctx.stroke();
+
+        ctx.fillStyle = '#0f0';
+        ctx.font = 'bold 20px Prompt';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('ECG - Normal Sinus Rhythm (HR: 75 bpm)', mx + 20, my + 20);
+
+        let sweepTime = 3000;
+        let currentSweep = Math.floor(elapsed / sweepTime);
+        let sweepElapsed = elapsed % sweepTime;
+        
+        ctx.strokeStyle = '#0f0';
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        
+        const getECGY = (t) => {
+            let s = mh * 0.3; 
+            if (t > 0.1 && t < 0.2) return -Math.sin((t-0.1)*10 * Math.PI) * (s*0.15); 
+            if (t > 0.3 && t < 0.35) return Math.sin((t-0.3)*20 * Math.PI) * (s*0.1); 
+            if (t >= 0.35 && t < 0.4) return -Math.sin((t-0.35)*20 * Math.PI) * s; 
+            if (t >= 0.4 && t < 0.45) return Math.sin((t-0.4)*20 * Math.PI) * (s*0.25); 
+            if (t > 0.55 && t < 0.75) return -Math.sin((t-0.55)*5 * Math.PI) * (s*0.3); 
+            return 0; 
+        };
+
+        let cycleMs = 800; 
+        for (let i = 0; i < sweepElapsed; i += 8) {
+            let px = mx + (i / sweepTime) * mw;
+            let cTime = currentSweep * sweepTime + i;
+            let pt = (cTime % cycleMs) / cycleMs; 
+            let py = my + mh/2 + getECGY(pt);
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        let currentPx = mx + (sweepElapsed / sweepTime) * mw;
+        let currentPt = (elapsed % cycleMs) / cycleMs;
+        let currentPy = my + mh/2 + getECGY(currentPt);
+        ctx.fillStyle = '#0f0';
+        ctx.shadowColor = '#0f0';
+        ctx.shadowBlur = 15;
+        ctx.beginPath();
+        ctx.arc(currentPx, currentPy, 5, 0, Math.PI*2);
+        ctx.fill();
+        ctx.shadowBlur = 0; 
+
+        if (elapsed > 3500) {
+            endGame();
+        }
+    }
+
+    // เริ่มต้นระบบ
+    resizeCanvas();
+    requestAnimationFrame(drawLoop);
+
+</script>
+</body>
+</html>
